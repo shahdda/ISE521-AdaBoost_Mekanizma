@@ -1,0 +1,534 @@
+% ============================================================================
+% ISE 521 — Konu 03: AdaBoost ve Zayıf Öğrenici Teorisi (Final raporu)
+% IEEE iki sütunlu konferans şablonu: IEEEtran.cls (TeX Live/Overleaf'te hazır).
+% Derleme: pdflatex main.tex (iki kez) ya da Overleaf (Compiler: pdfLaTeX).
+% Şekiller: bu dosyanın yanındaki figures/*.pdf; hepsi noteBook/AdaBoost_Mekanizma.ipynb
+% tarafından üretilir, elle düzenlenmez.
+% ============================================================================
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+% Türkçe heceleme (Overleaf'te var); kısayollar kapalı: '=' ve ':' normal kalır
+\IfFileExists{turkish.ldf}{\usepackage[turkish,shorthands=off]{babel}}{}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{textcomp}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+% kayan nesne yerleşimi (sayfa üstünde daha fazla şekle izin ver)
+\renewcommand{\topfraction}{0.9}\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.08}\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dblfloatpagefraction}{0.85}
+\setcounter{topnumber}{3}\setcounter{dbltopnumber}{2}
+
+% Türkçe başlık adları (babel yüklüyse \captionsturkish içinde de uygulanır)
+\newcommand{\turkcebasliklar}{%
+  \renewcommand{\figurename}{Şekil}%
+  \renewcommand{\tablename}{TABLO}%
+  \renewcommand{\abstractname}{Özet}%
+  \renewcommand{\refname}{Kaynakça}}
+\turkcebasliklar
+\makeatletter
+\@ifpackageloaded{babel}{\addto\captionsturkish{\turkcebasliklar}}{}
+\makeatother
+\renewcommand{\IEEEkeywordsname}{Anahtar Kelimeler}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\sign}{\operatorname{sign}}
+\newcommand{\nb}[1]{\texttt{#1}}
+
+\begin{document}
+
+\title{AdaBoost ve Zayıf Öğrenici Teorisi: Ağırlık Dinamikleri, Üstel Kayıp ve Marjin
+Davranışının Kontrollü Deneylerle İncelenmesi}
+
+\author{\IEEEauthorblockN{Joudi Tafran (y265052030) \quad ve \quad Şehed Dakkak (y265012059)}
+\IEEEauthorblockA{Bilişim Sistemleri Mühendisliği Anabilim Dalı, Sakarya Üniversitesi\\
+ISE 521: Yapay Zekâda Öğrenme Yöntemleri \\
+Kod deposu: \url{https://github.com/JoudiTafran/ISE521-AdaBoost_Mekanizma}}}
+
+\maketitle
+
+\begin{abstract}
+AdaBoost, rastgele tahminden yalnızca biraz daha iyi olan zayıf öğrenicileri ağırlıklı
+oylamayla güçlü bir sınıflandırıcıya dönüştürür. Bu çalışmada algoritmanın iç mekanizması,
+karar kütükleriyle sıfırdan yazılmış bir uygulama ve kontrollü sentetik verilerle
+incelenmiştir. Ağırlıkların üstel güncellenmesi, $\alpha_m$'in hata payına göre analitik türevi,
+eğitim hatası üst sınırı ve üstel kaybın fonksiyon uzayında gradyan inişi yorumu türetilmiş ve
+kodda sayısal olarak doğrulanmıştır (en büyük sapma $2.2\cdot10^{-8}$). İki boyutlu disk--halka
+probleminde yanlış sınıflandırılan örneklerin ağırlığının her adımda $1/(2e_m)$ katına çıktığı
+ve eğitim hatasının 32.\ adımdan itibaren sıfır kaldığı gösterilmiştir. Kuramsal darboğaz,
+yani eğitim hatası sıfırlandıktan sonra test hatasının düşmeye devam etmesi, marjin teorisi
+açısından ele alınmıştır: 30 bağımsız tekrarda en küçük marjin iki veri ailesinde de
+büyümüş, test hatası ise 20 boyutlu, gerçek marjinli veride ortalama \%27 azalırken iki boyutlu
+veride ortalamada azalmamıştır; marjin sınırı bir açıklama sunar, fakat iyileşmeyi garanti
+etmez. \%10 etiket gürültüsünde ağırlığın \%39'u hatalı etiketli örneklerde birikmiş, XOR'da kütük
+toplamının toplamsal yapısı nedeniyle $e_m$ 0.5'e yaklaşmış ve scikit-learn ile farkın Gini
+tabanlı bölme ölçütünden kaynaklandığı belirlenmiştir.
+\end{abstract}
+
+\begin{IEEEkeywords}
+AdaBoost, boosting, zayıf öğrenici, karar kütüğü, üstel kayıp, fonksiyonel gradyan inişi,
+marjin teorisi
+\end{IEEEkeywords}
+
+% ----------------------------------------------------------------------------
+\section{Giriş}
+Kearns ve Valiant, rastgele tahminden yalnızca biraz daha iyi olan ``zayıf'' bir öğrenicinin
+``güçlü'' bir öğreniciye dönüştürülüp dönüştürülemeyeceğini sormuştur \cite{kearns1989}.
+Schapire soruyu yapıcı bir ispatla olumlu yanıtlamış \cite{schapire1990}, Freund ise çoğunluk
+oylamasına dayalı daha verimli bir yöntem önermiştir \cite{freund1995}. Bu yöntemlerin pratik
+darboğazı, zayıf öğrenicinin avantajının ($\gamma$) önceden bilinmesi gerekliliğiydi. AdaBoost,
+her adımda ölçülen hataya \emph{uyum sağlayarak} bu koşulu kaldırmış \cite{freund1997} ve kısa
+sürede kuramın ve uygulamanın merkezine yerleşmiştir.
+
+Bu bildiri yeni bir algoritma önermez; iki kuramsal soruyu (algoritma hangi amacı en iyiler,
+eğitim hatası sıfırlandıktan sonra neden çoğu zaman aşırı öğrenmez?) kod üzerinde izlenebilir
+kılar. Katkılarımız: (i) ilk on iterasyonun veri uzayında görselleştirilmesi
+(Şekil~\ref{fig:iter}); (ii) kapalı formların ve gradyan inişi yorumunun sayısal sınanması;
+(iii) marjin açıklamasının iki veri ailesinde 30 tekrarla test edilmesi; (iv) scikit-learn ile
+farkın kaynağının belirlenmesi; (v) tüm sonuçları tek komutla üreten açık bir kod deposu.
+
+% ----------------------------------------------------------------------------
+\section{Literatür Taraması ve Kronolojik Gelişim}
+AdaBoost'un önerilmesinden (1995; dergi sürümü 1997 \cite{freund1997}) sonra bu iki soru öne
+çıkmıştır. Breiman (1998) boosting'i ``arcing'' ailesi içinde ele almış \cite{breiman1998};
+Schapire ve ark. (1998) genellemeyi eğitim marjinlerinin dağılımıyla açıklamıştır
+\cite{schapire1998}. Breiman (1999), en küçük marjini daha da büyüten arc-gv'nin daha kötü test
+hatası verebildiğini göstererek bu açıklamayı tartışmaya açmış \cite{breiman1999}; Rudin ve ark.
+(2004) AdaBoost'un en küçük marjini her zaman en büyük yapmadığını \cite{rudin2004}, Rosset ve ark.
+(2004) küçük adımlı boosting'in ayrılabilir durumda en büyük marjinli sınıflandırıcıya giden
+düzenlileştirilmiş bir yol izlediğini göstermiştir \cite{rosset2004}. Reyzin ve Schapire (2006) bu tartışmada zayıf
+öğrenici karmaşıklığının rolünü göstermiş \cite{reyzin2006}, Gao ve Zhou (2013) marjin
+dağılımına dayalı daha sıkı sınırlarla ($k$. marjin sınırı) marjin açıklamasını savunmuş
+\cite{gao2013}; Grønlund ve ark. (2019) marjine dayalı ilk alt sınırları kanıtlayarak bu sınırın
+neredeyse sıkı olduğunu göstermiştir \cite{gronlund2019}.
+
+İstatistiksel açıdan Friedman, Hastie ve Tibshirani (2000) yöntemi üstel kayıpla ileri aşamalı
+toplamsal modelleme olarak yorumlamış ve LogitBoost'u önermiştir \cite{friedman2000}. Aynı
+dönemde Mason ve ark. \cite{mason2000} ile Friedman \cite{friedman2001} boosting'i fonksiyon
+uzayında gradyan inişi olarak formüle etmiş, Friedman bunu genel kayıplarla gradyan artırmaya
+taşımıştır. Collins ve ark. (2002) ayrılamaz durumda da AdaBoost'un üstel kaybının en
+küçük değerine yakınsadığını göstermiştir \cite{collins2002}. Gürültüye karşı yumuşak marjinli türevler (2001)
+\cite{ratsch2001}, çok sınıflı durum için SAMME (2009) \cite{zhu2009} ve ikinci derece bilgi ile
+düzenlileştirme ekleyen XGBoost (2016) \cite{chen2016} önerilmiştir. Rakip paradigma olan
+bagging ve rastgele ormanlar ağaçları bağımsız eğitip varyansı azaltır; AdaBoost ise sıralı
+çalışır ve her adımda önceki hatalara yönelir. Wyner ve ark. (2017) iki ailenin başarısını
+``interpolasyon yapan sınıflandırıcılar'' çerçevesinde birlikte yorumlamıştır \cite{wyner2017}.
+Sıralı yapı paralelleştirmeyi sınırlar; üstel kayıp ise etiket gürültüsüne duyarlıdır: Long ve
+Servedio (2010) rastgele sınıflandırma gürültüsünün tüm dışbükey potansiyelli boosting
+yöntemlerini başarısız kılabildiğini göstermiştir \cite{long2010}.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{03_ilk_10_iterasyon}
+\caption{Disk--halka verisinde ($N=50$) ilk on iterasyon; eksenler $x_1$, $x_2$ (birimsiz).
+Nokta alanı, $m$. kütüğün eğitildiği ağırlık $w_i^{(m)}$ ile orantılıdır; mavi sınıf $+1$,
+turuncu sınıf $-1$. Siyah halkalar $h_m$'in yanlış sınıflandırdığı noktalardır; bunların alanı bir sonraki
+panelde $1/(2e_m)$ katına çıkar. Kesikli çizgi seçilen kütüğün eşiğini (dikey: $x_1$, yatay:
+$x_2$), arka plan kütüğün $\pm1$ kararını gösterir; başlıklar kütüğü, $e_m$ ve $\alpha_m$'i verir.}
+\label{fig:iter}
+\end{figure*}
+
+% ----------------------------------------------------------------------------
+\section{Matematiksel Formülasyon ve Algoritmik Teori}
+Veri matrisi $X\in\R^{N\times d}$, etiket vektörü $y\in\{-1,+1\}^N$ ve $m$. adımın ağırlık
+vektörü $w^{(m)}\in\R^N_{\ge0}$ ($\mathbf 1^\top w^{(m)}=1$) olsun. $m$. kütüğün eğitim
+noktalarındaki tahminleri $h_m\in\{\pm1\}^N$, topluluk skorları $F_m\in\R^N$ ile gösterilir;
+$H=[h_1,\dots,h_M]\in\{\pm1\}^{N\times M}$ ve $\alpha\in\R^M$ için $F_M=H\alpha$ yazılır.
+
+\subsection{Zayıf öğrenici ve güncelleme kuralları}
+Karar kütüğü tek bir öznitelik $j$, eşik $\theta$ ve yön $s\in\{\pm1\}$ ile tanımlanır:
+\begin{equation}\label{eq:stump}
+h(x)=\begin{cases} s, & x_j>\theta,\\ -s, & x_j\le\theta.\end{cases}
+\end{equation}
+Başlangıçta $w_i^{(1)}=1/N$ alınır ve her adımda ağırlıklı hatayı en küçük yapan kütük seçilir:
+\begin{equation}\label{eq:em}
+e_m=\min_{j,\theta,s}\ \sum_{i=1}^{N} w_i^{(m)}\,\ind[h(x_i)\neq y_i].
+\end{equation}
+Yön ters çevrilince hata $1-e$ olduğundan $e_m\le 1/2$'dir; zayıf öğrenici koşulu
+$\gamma_m=\tfrac12-e_m\ge\gamma>0$ biçimindedir. Katsayı, güncelleme ($Z_m$: ağırlık
+toplamını 1 yapan normalizasyon sabiti) ve çıktı:
+\begin{gather}
+\alpha_m=\frac12\ln\frac{1-e_m}{e_m}, \label{eq:alpha}\\
+w_i^{(m+1)}=w_i^{(m)}\,e^{-\alpha_m y_i h_m(x_i)}\big/Z_m, \label{eq:update}\\
+H(x)=\sign F_M(x),\qquad F_M(x)=\sum_{m=1}^{M}\alpha_m h_m(x). \label{eq:H}
+\end{gather}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{05_alpha_analitik_turev}
+\caption{$\alpha_m$'in analitik türevi. Sol: \eqref{eq:alpha} ile $\alpha^*(e)$; yeşil bölge
+$e<0.5$ (katkı veren kütük), mavi noktalar $N=50$ kümesindeki ilk on iterasyonun $(e_m,\alpha_m)$ değerleri. Orta:
+dört hata değeri için \eqref{eq:Lalpha}'deki $L(\alpha)$ eğrileri; noktalar analitik minimumlar
+$(\alpha^*,Z_m)$. Sağ: \eqref{eq:dade} ile $d\alpha^*/de$; $e\to0$ iken ıraksar.}
+\label{fig:alpha}
+\end{figure*}
+
+\subsection{Amaç fonksiyonu ve \texorpdfstring{$\alpha_m$}{alfa\_m}'in analitik türevi}
+AdaBoost üstel kaybı ileri aşamalı olarak küçültür \cite{friedman2000}:
+\begin{equation}\label{eq:loss}
+L(F)=\sum_{i=1}^{N}\exp\!\big(-y_iF(x_i)\big).
+\end{equation}
+$h_m$ sabitken $m$. adımdaki ağırlıklı kayıp yalnız $\alpha$'ya bağlıdır; doğrular için
+$y_ih_m(x_i)=+1$, yanlışlar için $-1$ olduğundan
+\begin{equation}\label{eq:Lalpha}
+L(\alpha)=\sum_i w_i^{(m)}e^{-\alpha y_ih_m(x_i)}=(1-e_m)\,e^{-\alpha}+e_m\,e^{\alpha}.
+\end{equation}
+Türev sıfıra eşitlenirse
+\begin{equation}\label{eq:dLda}
+\frac{dL}{d\alpha}=-(1-e_m)e^{-\alpha}+e_me^{\alpha}=0\ \Rightarrow\ e^{2\alpha}=\frac{1-e_m}{e_m},
+\end{equation}
+yani \eqref{eq:alpha} bulunur. $d^2L/d\alpha^2=L(\alpha)>0$ olduğundan bu nokta tek
+minimumdur ve $L(\alpha_m)=Z_m=2\sqrt{e_m(1-e_m)}$ olur (Şekil~\ref{fig:alpha}). Duyarlılık
+\begin{equation}\label{eq:dade}
+\frac{d\alpha^*}{de}=-\frac{1}{2e(1-e)}<0
+\end{equation}
+olup hata büyüdükçe oy gücü azalır; $|d\alpha^*/de|$ en küçük değerini (2) $e=0.5$'te alır,
+$e\to0$ iken $\alpha^*\to\infty$ olur. Bu yüzden kod $e_m$'i $[10^{-10},1-10^{-10}]$ aralığına
+kırpar. $\alpha_m$ ve $Z_m$ \eqref{eq:update}'te yerine konulunca güncelleme iki çarpana indirgenir:
+\begin{equation}\label{eq:mult}
+w_i^{(m+1)}=w_i^{(m)}\times\begin{cases} 1/(2e_m), & h_m(x_i)\neq y_i,\\
+1/\big(2(1-e_m)\big), & h_m(x_i)=y_i.\end{cases}
+\end{equation}
+Yanlışların yeni toplam ağırlığı $e_m/(2e_m)=\frac12$'dir: $h_m$ yeni ağırlıklar altında tam
+\%50 hatalıdır, dolayısıyla aynı kütük bir sonraki adımda katkı sağlayamaz ($e=0.5\Rightarrow\alpha=0$).
+
+\subsection{Eğitim hatası sınırı ve yakınsama}
+\eqref{eq:update} art arda uygulanırsa
+\begin{equation}\label{eq:wM}
+w_i^{(M+1)}=\exp(-y_iF_M(x_i))\Big/\Big(N\textstyle\prod_{m=1}^{M}Z_m\Big)
+\end{equation}
+bulunur. Ağırlıkların toplamı 1 ve $\ind[yF\le0]\le e^{-yF}$ olduğundan eğitim hatası
+$\hat\epsilon_M=\frac1N\sum_i\ind[y_iF_M(x_i)\le0]$ için
+\begin{equation}\label{eq:prodZ}
+\hat\epsilon_M\le\frac1N\sum_{i=1}^{N} e^{-y_iF_M(x_i)}=\prod_{m=1}^{M}Z_m
+\end{equation}
+elde edilir. $Z_m=\sqrt{1-4\gamma_m^2}$ ve $1-x\le e^{-x}$ ile
+\begin{equation}\label{eq:gammabound}
+\hat\epsilon_M\le\prod_{m}\sqrt{1-4\gamma_m^2}\le\exp\Big(-2\sum_{m}\gamma_m^2\Big)\le e^{-2M\gamma^2}
+\end{equation}
+yazılabilir (Şekil~\ref{fig:bound}). $\gamma_m\ge\gamma>0$ ise eğitim hatası
+$M>\ln N/(2\gamma^2)$ olduğunda $1/N$ değerinin altına iner, yani sıfır olur. $L(F)$, $F\in\R^N$
+üzerinde dışbükeydir (Hessian $\operatorname{diag}(e^{-y_iF_i})\succ0$); $F=H\alpha$ doğrusal
+olduğundan $\alpha$'da da dışbükeydir. Veri kütük toplamlarıyla ayrılabilirse infimum 0'dır ve
+ona yalnız $\|\alpha\|\to\infty$ iken yaklaşılır; ayrılamaz durumda kayıp en iyi değere yakınsar
+\cite{collins2002}. Sonsuz örneklemde üstel riskin en küçükleyicisi yarım log-olasılık
+oranıdır: $F^*(x)=\frac12\ln[P(y{=}1\mid x)/P(y{=}{-}1\mid x)]$ \cite{friedman2000}.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{06_egitim_hatasi_siniri}
+\caption{Disk--halka eğitimi ($N=200$, $M=300$), yatay eksen logaritmik. (a) \mbox{0-1} eğitim hatası,
+üstel kayıp, $\prod Z_k$ ve \eqref{eq:gammabound} sınırı (dikey eksen logaritmik); üstel kayıp
+ile $\prod Z_k$ çakışır. Noktalı çizgi $T_0=32$; sıfır hata log eksende çizilmez. (b) Ağırlıklı
+hata $e_m$; yeşil alan $\gamma_m=0.5-e_m>0$ avantajıdır.}
+\label{fig:bound}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{04_topluluk_siniri}
+\caption{Disk--halka eğitim kümesinde ($N=200$) $m\in\{1,5,20,300\}$ için topluluk kararı
+$\sign(F_m)$ ve $F_m(x)=0$ sınırı (siyah). Eksenler $x_1$, $x_2$; mavi $+1$, turuncu $-1$;
+noktalı çemberler gerçek boşluğu ($r=1$, $r=1.3$) gösterir. Başlıklar eğitim ve test (5000
+örnek) hata oranlarıdır.}
+\label{fig:boundary}
+\end{figure*}
+
+\subsection{Fonksiyon uzayında gradyan inişi}
+$F=(F(x_1),\dots,F(x_N))^\top\in\R^N$ parametre vektörü olsun. \eqref{eq:loss}'nın gradyanı da
+$N$ boyutludur ve \eqref{eq:wM} ile
+\begin{equation}\label{eq:grad}
+-\frac{\partial L}{\partial F(x_i)}\Big|_{F_{m-1}}=y_i\,e^{-y_iF_{m-1}(x_i)}\ \propto\ y_i\,w_i^{(m)}
+\end{equation}
+bulunur: ağırlıklar, negatif gradyanın normalize büyüklükleridir. Yön kütük ailesiyle
+sınırlanınca en dik iniş yönü
+\begin{equation}\label{eq:dir}
+\begin{split}
+h_m&=\arg\max_h\,\langle-\nabla L,h\rangle=\arg\max_h\sum_i w_i^{(m)}y_ih(x_i)\\
+&=\arg\max_h\,\big(1-2e(h)\big)
+\end{split}
+\end{equation}
+olur; bu, \eqref{eq:em} ile aynı seçimdir. Adım boyu, bu yönde tam çizgi aramasıyla bulunur.
+Zincir kuralıyla
+\begin{equation}\label{eq:line}
+\begin{split}
+&\tfrac{d}{d\alpha}L(F_{m-1}+\alpha h_m)=\nabla L^{\top} h_m\\
+&\qquad=-\sum_i y_ih_m(x_i)\,e^{-y_iF_{m-1}(x_i)}\,e^{-\alpha y_ih_m(x_i)}
+\end{split}
+\end{equation}
+(gradyan $F_{m-1}+\alpha h_m$'de alınır); $e^{-y_iF_{m-1}(x_i)}\propto w_i^{(m)}$ yerine konulunca ifade
+$\propto-(1-e_m)e^{-\alpha}+e_me^{\alpha}$, yani \eqref{eq:dLda} olur; \eqref{eq:alpha} yeniden
+elde edilir \cite{friedman2000,mason2000}. Yöntemin sabit adımlı gradyan inişinden farkı, adım
+boyunun her adımda en iyilenmesidir.
+
+\subsection{Marjin}
+Normalize marjin ile Schapire ve ark.'nın eğitim marjini sınırı \cite{schapire1998}:
+\begin{gather}
+\rho_i=\frac{y_iF_M(x_i)}{\sum_m\alpha_m}\in[-1,1], \label{eq:margin}\\
+\hat P(\rho\le\theta)\le\prod_{m=1}^{M}2\sqrt{e_m^{1-\theta}(1-e_m)^{1+\theta}}. \label{eq:marginbound}
+\end{gather}
+\eqref{eq:marginbound}, $\ind[\rho\le\theta]\le e^{-yF+\theta\sum\alpha}$ eşitsizliği ile
+\eqref{eq:prodZ}'den çıkar; $\gamma_m\ge\gamma>\theta$ ise sağ taraf $M$ ile üstel olarak küçülür.
+Genelleme tarafında her $\theta>0$ için yüksek olasılıkla
+\begin{equation}\label{eq:gen}
+P(yF\le0)\le\hat P(\rho\le\theta)+\tilde O\big(\sqrt{V/(N\theta^2)}\big)
+\end{equation}
+sağlanır; $V$ zayıf öğrenici ailesinin VC boyutudur ve sınırda $M$ açıkça yer almaz.
+Eğitim hatası sıfır olduktan sonra da $L$ azalmaya devam eder: ağırlıklar en küçük marjinli
+noktalarda toplanır ve bu noktaların marjini büyüme eğilimindedir.
+
+% ----------------------------------------------------------------------------
+\section{Mekanizma Analizi ve Deneysel Doğrulama}
+\subsection{Deney tasarımı, hiperparametreler ve tohum}
+Ana veri, iç disk ($r<1$, $y=+1$) ile dış halkadan ($1.3<r<2$, $y=-1$) oluşur; sınıflar
+yaklaşık dengelidir. Boşluk problemi ayrılabilir kılar ve
+$x_1^2+x_2^2=r^2$ sınırı \emph{toplamsal} olduğundan kütük toplamı $F=f_1(x_1)+f_2(x_2)$ ile
+yaklaştırılabilir; yani zayıf öğrenici koşulunun sağlanması beklenir. Görselleştirme için
+$N=50$, eğitim için $N=200$, test için 5000 örnek ve $M=300$ kullanılmıştır. Kütük araması her
+öznitelikte, uç eşikler dahil, ardışık değerlerin orta noktalarını ve iki yönü tarar ($N=200$'de 804
+aday). Marjin deneyinde 20 boyutlu standart
+Gauss verisinin yalnız ilk üç özniteliği ilgilidir: sınır $x_1+x_2+x_3=0$ eksenlere paralel
+değildir ve $|x_1+x_2+x_3|/\sqrt3<0.3$ bölgesi boş bırakılarak gerçek bir geometrik marjin
+oluşturulur ($M=400$; tekrarlarda $M=800$). Karşılaştırmalarda yalnız bir etken (veri ailesi,
+etiket gürültüsü, bölme ölçütü) değişir. Temel tohum 42'dir ve her veri kümesi bundan türetilen
+ayrı bir tohum alır; tohumlar sabit olduğundan şekil ve sayılar birebir yeniden üretilir.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{09_marjin_tek_kosu}
+\caption{20 boyutlu gerçek marjinli veri, tek koşu ($N=200$, $M=400$). (a) Eğitim ve test (5000
+örnek) hata oranı, yatay eksen logaritmik; noktalı çizgi eğitim hatasının sıfırlandığı
+$T_0=19$. (b) Dört iterasyonda \eqref{eq:margin}'deki marjinlerin birikimli dağılımı
+$\hat P(\rho\le\theta)$. (c) En küçük ve ortalama marjin.}
+\label{fig:margin}
+\end{figure*}
+
+\subsection{İlk on iterasyon: ağırlık evrimi ve kütük yönelimleri}\label{sec:ilkon}
+Şekil~\ref{fig:iter}, ağırlık güncellemesini küçük kümede ($N=50$) adım adım gösterir. İlk adımda 50 noktanın 12'si yanlıştır ($e_1=0.24$); \eqref{eq:mult} gereği bu
+noktaların ağırlığı $1/(2e_1)=2.083$ katına çıkar, doğrularınki $0.658$ katına iner.
+Yanlışların toplam ağırlığı 0.5'e çıktığından ikinci kütük başka bir bölgeye yönelir:
+$m=2$'de seçilen kütük, eşiği $x_2=-0.52$'ye indirerek ağırlığı artan alt halka noktalarını yakalar, $m=4$ ve
+$m=6$'da dikey ($x_1$) kütükler seçilir. Bu geri besleme sayesinde eksene paralel kütükler dairesel
+sınırı parçalı sabit bölgelerle giderek daha iyi yaklaştırır
+(Şekil~\ref{fig:boundary}). Küçük kümede $\sign(F_m)$'in eğitim hatası ilk dört adımda 0.24, 0.30,
+0.04, 0.20 olur, yani tekdüze azalmaz; tekdüze azalan büyüklük \eqref{eq:prodZ}'deki üst sınırdır.
+$m=9$'da eğitim hatası ilk kez sıfıra iner.
+
+\subsection{Analitik sonuçların sayısal doğrulanması}
+Tablo~\ref{tab:checks}, Bölüm~III'teki kapalı formların kodda nasıl sınandığını özetler.
+\eqref{eq:alpha} ile sayısal minimum arasındaki $1.6\cdot10^{-8}$ fark, minimum çevresinde kayıp
+karesel değiştiğinden sayısal en iyileyicinin doğruluk sınırı olan $\sqrt{\varepsilon}\approx1.5\cdot10^{-8}$
+($\varepsilon$: makine duyarlılığı) düzeyindedir; SymPy ile türetilen sembolik türev de aynı ifadeleri verir. $N=200$
+deneyinde 300 adımın tümünde $e_m<0.5$'tir (en büyük 0.421; Şekil~\ref{fig:bound}b). Eğitim
+hatası $T_0=32$'den itibaren sıfırdır; oysa $\prod Z_m$ ancak $m=144$'te $1/N$ değerinin altına iner
+ve $\gamma_{\min}=0.079$ ile \eqref{eq:gammabound}'ün garanti ettiği adım sayısı 430'dur: sınır
+doğru ama gevşektir.
+
+\begin{table}[!t]
+\caption{Kuramsal Özdeşliklerin Sayısal Doğrulanması}
+\label{tab:checks}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcr@{}}
+\toprule
+Özdeşlik & Denk. & En büyük sapma \\
+\midrule
+Kapalı form $\alpha$ = sayısal minimum$^\dagger$ & \eqref{eq:alpha},\,\eqref{eq:Lalpha} & $1.6\cdot10^{-8}$ \\
+$Z_m=2\sqrt{e_m(1-e_m)}$$^\dagger$ & \eqref{eq:dLda} & $2.2\cdot10^{-16}$ \\
+Çarpanlar; $\sum_{\text{yanlış}}w'=\frac12$$^\dagger$ & \eqref{eq:mult} & $8.9\cdot10^{-16}$ \\
+Üstel kayıp $=\prod Z_m$ (göreli) & \eqref{eq:prodZ} & $2.4\cdot10^{-15}$ \\
+$w^{(m)}=|\nabla L|/\textstyle\sum|\nabla L|$ (300 adım) & \eqref{eq:grad} & $4.0\cdot10^{-16}$ \\
+804 aday içinde $\arg\max\langle-\nabla L,h\rangle=h_m$$^\ddagger$ & \eqref{eq:dir} & $2.8\cdot10^{-16}$ \\
+$\alpha_m$ = çizgi araması$^\ddagger$ & \eqref{eq:line} & $2.2\cdot10^{-8}$ \\
+$\alpha^{sk}=2\alpha_m$;\ \ $w_{\text{SAMME}}=w_{\text{FS}}$ & \eqref{eq:samme} & $0$;\ $5.6\cdot10^{-16}$ \\
+Gini kütüğü = scikit-learn kütüğü & \eqref{eq:gini} & 300/300 aynı \\
+\bottomrule
+\multicolumn{3}{@{}l}{\scriptsize $^\dagger$$N=50$, ilk 10 adım;\ \ $^\ddagger$$N=200$, ilk 10 adım;\ \ diğerleri: $N=200$, 300 adım.}
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{13_etiket_gurultusu}
+\caption{Eğitim etiketlerinin \%10'u (20 nokta) ters çevrildiğinde. (a) $m=300$'de nokta alanı
+$\propto w_i$, renk gürültülü eğitim etiketidir; halkalar ters çevrilen noktaları gösterir. (b) Bunların
+toplam ağırlık payı; kesikli çizgi \%10 düzeyidir. (c) Temiz test (5000 örnek) hatası, yatay eksen
+logaritmik; gürültülü modelde en düşük hata $m=39$'dadır.}
+\label{fig:noise}
+\end{figure*}
+
+\subsection{Eğitim hatası sıfırdan sonra: marjin}
+20 boyutlu tek koşuda $T_0=19$'dur. Test hatası $T_0$'da \%5.42, $3T_0$'da \%2.46 ve
+$M=400$'de \%2.08'dir; en küçük normalize marjin aynı aralıkta 0.036'dan 0.186'ya çıkar
+(Şekil~\ref{fig:margin}); küçük marjinler büyürken ortalama marjin azalır.
+
+Deney her veri ailesi için 30 bağımsız veri kümesiyle tekrarlanmış, her tekrarda $T_0$ ayrı
+bulunmuş ve ölçümler $m=k\,T_0$ noktalarında ($k\in\{1,1.5,2,3,5,10\}$) alınmıştır
+(Tablo~\ref{tab:repeat}). 20 boyutlu veride $10T_0$'da test hatası $T_0$'dakinin ortalama
+$0.73$ katıdır ve tekrarların \%87'sinde azalır. Disk--halkada oran $1.08$'dir, güven aralığı
+1'i içerir ve iyileşme yalnız tekrarların \%30'unda görülür. Buna karşın en küçük marjin iki
+ailede de büyür. Marjin artışı tek başına test hatasının düşeceğini garanti etmez; bu,
+\eqref{eq:marginbound}--\eqref{eq:gen}'un üst sınır olmasıyla ve genellemenin marjin
+dağılımına ve topluluk karmaşıklığına da bağlı olduğu bulgularıyla tutarlıdır
+\cite{breiman1999,reyzin2006,gao2013}.
+
+\begin{table}[!t]
+\caption{Otuz Tekrar: $T_0$ ile $10T_0$ Karşılaştırması}
+\label{tab:repeat}
+\centering\footnotesize
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Ölçüt & 20B doğrusal & 2B disk--halka \\
+\midrule
+Medyan $T_0$ (aralık) & 17 (13--23) & 20 (12--36) \\
+$T_0$'da ortalama test hatası & 0.042 & 0.032 \\
+Göreli test hatası, $10T_0$ (\%95 GA) & $0.73\pm0.07$ & $1.08\pm0.10$ \\
+Hatanın azaldığı tekrar & \%87 & \%30 \\
+Ortalama en küçük marjin, $T_0$ & 0.026 & 0.031 \\
+Ortalama en küçük marjin, $10T_0$ & 0.167 & 0.119 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Sınır durumları: XOR ve etiket gürültüsü}
+Kütük toplamı $F=f_1(x_1)+f_2(x_2)$ biçimindedir. XOR'da $a,b>0$ ve $c,d<0$ alınırsa
+$(a,b)$ ile $(c,d)$ noktaları pozitif, $(a,d)$ ile $(c,b)$ negatif sınıftadır; bu yüzden $f_1(a)+f_2(b)>0$,
+$f_1(c)+f_2(d)>0$, $f_1(a)+f_2(d)<0$ ve $f_1(c)+f_2(b)<0$ gerekir; ilk iki ve son iki
+eşitsizlik toplanınca aynı ifade hem pozitif hem negatif çıktığından bu olanaksızdır. Deneyde ($N=200$,
+$|x_j|\le0.2$ bandı boş) $e_m$ 0.395'ten 100.\ adımda 0.474'e yükselmiş, $\alpha_m$ 0.21'den
+0.05'e düşmüş ve eğitim hatası 0.225'te kalmıştır: koşul biçimsel olarak sağlansa da
+$\gamma_m\to0$ olduğundan \eqref{eq:gammabound} etkisizleşir.
+
+Etiketlerin \%10'u ters çevrildiğinde bunların toplam ağırlık payı 50 adımda \%33'e, 300
+adımda \%39'a çıkmıştır (Şekil~\ref{fig:noise}). Ters çevrilen nokta gerçek sınıfının
+bölgesinde kaldığından topluluk onu gürültülü etikete göre yanlış sınıflandırmayı sürdürür;
+\eqref{eq:wM} gereği ağırlığı $e^{-y_iF(x_i)}$ ile üstel olarak büyür ve sonraki kütükler onu
+ezberlemeye zorlanır. Temiz testte hata $M=300$'de \%9.3'tür (temiz etiketli modelde \%4.9);
+gürültülü modelin en düşük hatası $m=39$'da \%4.8'dir. Bu $m$ değeri test verisine bakılarak seçildiğinden
+ yalnız tanısaldır; erken durdurma ayrı bir doğrulama kümesiyle yapılmalıdır.
+
+% ----------------------------------------------------------------------------
+\section{Tartışma, Çıkarımlar ve Sınırlar}
+\subsection{scikit-learn'ün örtük tercihleri ve sayısal kararlılık}
+Kullanılan sürümde (1.9.1) \nb{AdaBoostClassifier} SAMME'yi uygular \cite{zhu2009,pedregosa2011}:
+$\alpha^{sk}_m=\eta\,[\ln((1-e_m)/e_m)+\ln(K-1)]$ ($\eta$: öğrenme oranı, $K$: sınıf sayısı); varsayılanlar $\eta=1$ ve 50 kütüktür. İki sınıf ve $\eta=1$ için
+\begin{equation}\label{eq:samme}
+\alpha^{sk}_m=\ln\frac{1-e_m}{e_m}=2\alpha_m
+\end{equation}
+olur. Kütüphane yalnız yanlışları $e^{\alpha^{sk}}$ ile çarpıp normalize eder; bu
+\eqref{eq:update} ile aynı ağırlıkları verir ve karar fonksiyonu $\sum\alpha_mh_m$'in pozitif
+bir katıdır. Asıl fark zayıf öğrenicidedir: \nb{DecisionTreeClassifier(max\_depth=1)} 0-1
+hatası yerine ağırlıklı Gini safsızlığını küçültür,
+\begin{equation}\label{eq:gini}
+G=\sum_{c\in\{\text{sol},\,\text{sağ}\}}2P_c(W_c-P_c)/W_c,
+\end{equation}
+burada $W_c$ yaprağın, $P_c$ yapraktaki pozitiflerin toplam ağırlığıdır. Her yaprak ağırlıklı
+çoğunluk sınıfını verdiğinden iki yaprak aynı sınıfı verebilir: 300 kütüğün 129'u sabit tahmin verir.
+Gini ölçütlü kendi kütüğümüz kütüphanenin 300 kütüğünü ve test tahminlerini birebir üretmiştir
+(test hatası 0.018; \mbox{0-1} ölçütlüde 0.049). Otuz tekrarda ortalama test hatası Gini için 0.0145,
+\mbox{0-1} için 0.0312'dir ve Gini tekrarların tümünde daha düşüktür. Bu üstünlük yalnız bu veri ailesinde sınanmıştır; Gini kütüğü
+\eqref{eq:dir}'teki en dik yönü seçmek zorunda değildir. Kütüphane $e_m=0$'da eğitimi durdurur, $e_m\ge0.5$
+olan kütüğü atıp yine durur; bizim uygulamamız $e_m$'i kırpar; yön seçimi sayesinde de
+$e_m>0.5$ oluşmaz. Ayrıca ağırlıklar her adımda normalize edilir; edilmeseler
+\eqref{eq:wM} gereği $\prod Z_m$ ölçeğinde küçülür (300 adımda $\approx10^{-4}$) ve uzun
+eğitimde alttan taşabilir; gerekirse log-uzayında çalışılır.
+
+\subsection{Karmaşıklık, bellek ve kırılganlıklar}
+Her adımda sıralama yapan uygulamamızın eğitim maliyeti $O(MdN\log N)$'dir; öznitelikler bir
+kez sıralanırsa adım başına $O(dN)$ yeterlidir. Tahmin maliyeti örnek başına $O(M)$, model belleği
+$O(M)$'dir; deney için saklanan ağırlık geçmişi $O(MN)$'dir. Adımlar birbirine bağımlı
+olduğundan topluluk paralel kurulamaz, yalnız öznitelik taraması paralelleştirilebilir.
+Patolojik senaryolar temsil sınırı (XOR'da $\gamma_m\to0$) ve üstel cezanın yanlış etiketlerde
+patlamasıdır; lojistik kayıp \cite{friedman2000}, yumuşak marjin \cite{ratsch2001} ve erken
+durdurma önerilen önlemlerdir, ancak rastgele gürültü dışbükey potansiyelli tüm boosting
+yöntemleri için temel bir zorluktur \cite{long2010}. Deneylerimiz
+küçük ve sentetiktir; sonuçlar gerçek verilere doğrudan genellenmemelidir.
+
+\subsection{Güncel rol ve gelecek}
+Büyük modeller çağında ham görüntü, ses ve metin problemlerinde derin ağlar baskındır; orta ölçekli tablo verilerinde ise ağaç
+tabanlı topluluklar, özellikle gradyan artırma, çoğu zaman daha iyi bir seçenek olmayı
+sürdürmektedir \cite{grinsztajn2022}. AdaBoost'un ileri aşamalı ekleme ve ``hatalara
+odaklanma'' fikri bu yöntemlerin kavramsal temelidir \cite{friedman2001,chen2016}; bu nedenle
+yöntemin gelecekteki rolünün, tek başına bir sınıflandırıcı olmaktan çok bu ailenin temeli
+olması beklenebilir. Marjin ve interpolasyon tartışması ise aşırı parametreli modellerin genellemesine dair güncel soruların
+erken bir örneğidir \cite{wyner2017}.
+
+% ----------------------------------------------------------------------------
+\section{Sonuç}
+Kapalı formlar ve gradyan inişi yorumu makine duyarlılığı düzeyinde doğrulanmıştır. En küçük
+marjin iki veri ailesinde de büyümüş, test hatası yalnız gerçek marjinli veride düşmüştür; XOR ve gürültü
+deneyleri yöntemin temsil ve kayıp kaynaklı sınırlarını göstermiştir. Bu bulgular, marjin
+büyümesinin iyi genelleme için tek başına yeterli olmadığına ve gürültülü veride durma adımının
+ayrı bir doğrulama kümesiyle seçilmesi gerektiğine işaret eder. Tüm sonuçlar, sabit tohumlarla
+kod deposundan tek komutla yeniden üretilebilir.
+
+% ----------------------------------------------------------------------------
+\begin{thebibliography}{23}
+\bibitem{kearns1989} M. Kearns and L. Valiant, ``Cryptographic limitations on learning
+Boolean formulae and finite automata,'' in \emph{Proc. 21st ACM STOC}, 1989, pp. 433--444,
+doi: 10.1145/73007.73049.
+\bibitem{schapire1990} R. E. Schapire, ``The strength of weak learnability,'' \emph{Mach.
+Learn.}, vol. 5, no. 2, pp. 197--227, 1990, doi: 10.1007/BF00116037.
+\bibitem{freund1995} Y. Freund, ``Boosting a weak learning algorithm by majority,''
+\emph{Inf. Comput.}, vol. 121, no. 2, pp. 256--285, 1995, doi: 10.1006/inco.1995.1136.
+\bibitem{freund1997} Y. Freund and R. E. Schapire, ``A decision-theoretic generalization of
+on-line learning and an application to boosting,'' \emph{J. Comput. Syst. Sci.}, vol. 55,
+no. 1, pp. 119--139, 1997, doi: 10.1006/jcss.1997.1504.
+\bibitem{breiman1998} L. Breiman, ``Arcing classifiers,'' \emph{Ann. Statist.}, vol. 26,
+no. 3, pp. 801--849, 1998, doi: 10.1214/aos/1024691079.
+\bibitem{schapire1998} R. E. Schapire, Y. Freund, P. Bartlett, and W. S. Lee, ``Boosting the
+margin: A new explanation for the effectiveness of voting methods,'' \emph{Ann. Statist.},
+vol. 26, no. 5, pp. 1651--1686, 1998, doi: 10.1214/aos/1024691352.
+\bibitem{breiman1999} L. Breiman, ``Prediction games and arcing algorithms,'' \emph{Neural
+Comput.}, vol. 11, no. 7, pp. 1493--1517, 1999, doi: 10.1162/089976699300016106.
+\bibitem{rudin2004} C. Rudin, I. Daubechies, and R. E. Schapire, ``The dynamics of AdaBoost:
+Cyclic behavior and convergence of margins,'' \emph{J. Mach. Learn. Res.}, vol. 5,
+pp. 1557--1595, 2004.
+\bibitem{rosset2004} S. Rosset, J. Zhu, and T. Hastie, ``Boosting as a regularized path to a
+maximum margin classifier,'' \emph{J. Mach. Learn. Res.}, vol. 5, pp. 941--973, 2004.
+\bibitem{reyzin2006} L. Reyzin and R. E. Schapire, ``How boosting the margin can also boost
+classifier complexity,'' in \emph{Proc. 23rd ICML}, 2006, pp. 753--760,
+doi: 10.1145/1143844.1143939.
+\bibitem{gao2013} W. Gao and Z.-H. Zhou, ``On the doubt about margin explanation of
+boosting,'' \emph{Artif. Intell.}, vol. 203, pp. 1--18, 2013,
+doi: 10.1016/j.artint.2013.07.002.
+\bibitem{gronlund2019} A. Gr{\o}nlund, L. Kamma, K. G. Larsen, A. Mathiasen, and J. Nelson,
+``Margin-based generalization lower bounds for boosted classifiers,'' in \emph{Adv. Neural Inf.
+Process. Syst. 32}, 2019, pp. 11963--11972.
+\bibitem{friedman2000} J. Friedman, T. Hastie, and R. Tibshirani, ``Additive logistic
+regression: A statistical view of boosting,'' \emph{Ann. Statist.}, vol. 28, no. 2,
+pp. 337--407, 2000, doi: 10.1214/aos/1016218223.
+\bibitem{mason2000} L. Mason, J. Baxter, P. Bartlett, and M. Frean, ``Boosting algorithms as
+gradient descent,'' in \emph{Adv. Neural Inf. Process. Syst. 12}, 2000, pp. 512--518.
+\bibitem{friedman2001} J. H. Friedman, ``Greedy function approximation: A gradient boosting
+machine,'' \emph{Ann. Statist.}, vol. 29, no. 5, pp. 1189--1232, 2001,
+doi: 10.1214/aos/1013203451.
+\bibitem{collins2002} M. Collins, R. E. Schapire, and Y. Singer, ``Logistic regression,
+AdaBoost and Bregman distances,'' \emph{Mach. Learn.}, vol. 48, no. 1--3, pp. 253--285, 2002,
+doi: 10.1023/A:1013912006537.
+\bibitem{ratsch2001} G. Rätsch, T. Onoda, and K.-R. Müller, ``Soft margins for AdaBoost,''
+\emph{Mach. Learn.}, vol. 42, no. 3, pp. 287--320, 2001, doi: 10.1023/A:1007618119488.
+\bibitem{zhu2009} J. Zhu, H. Zou, S. Rosset, and T. Hastie, ``Multi-class AdaBoost,''
+\emph{Stat. Interface}, vol. 2, no. 3, pp. 349--360, 2009, doi: 10.4310/SII.2009.v2.n3.a8.
+\bibitem{chen2016} T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in
+\emph{Proc. 22nd ACM SIGKDD}, 2016, pp. 785--794, doi: 10.1145/2939672.2939785.
+\bibitem{wyner2017} A. J. Wyner, M. Olson, J. Bleich, and D. Mease, ``Explaining the success
+of AdaBoost and random forests as interpolating classifiers,'' \emph{J. Mach. Learn. Res.},
+vol. 18, no. 48, pp. 1--33, 2017.
+\bibitem{long2010} P. M. Long and R. A. Servedio, ``Random classification noise defeats all
+convex potential boosters,'' \emph{Mach. Learn.}, vol. 78, no. 3, pp. 287--304, 2010,
+doi: 10.1007/s10994-009-5165-z.
+\bibitem{pedregosa2011} F. Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in
+Python,'' \emph{J. Mach. Learn. Res.}, vol. 12, no. 85, pp. 2825--2830, 2011.
+\bibitem{grinsztajn2022} L. Grinsztajn, E. Oyallon, and G. Varoquaux, ``Why do tree-based
+models still outperform deep learning on typical tabular data?'' in \emph{Adv. Neural Inf.
+Process. Syst. 35 (Datasets and Benchmarks Track)}, 2022.
+\end{thebibliography}
+
+\end{document}
